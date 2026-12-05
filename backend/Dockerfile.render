@@ -8,7 +8,9 @@ RUN pip install --no-cache-dir -r requirements-render.txt \
 COPY app ./app
 COPY alembic.ini ./
 COPY migrations ./migrations
-RUN python -m app.fetch_embedding_artifact
+RUN install -d -m 0755 /app/embedding_model && python -m app.fetch_embedding_artifact
 USER citeframe
+RUN python -m pip check \
+    && python -c "from app.embeddings import verify_encoder; verify_encoder(); print('BGE CPU embedding smoke test passed (384 dimensions)')"
 EXPOSE 10000
 CMD ["python", "-m", "app.render"]

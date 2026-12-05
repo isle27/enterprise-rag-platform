@@ -1,4 +1,6 @@
 import sys
+from traceback import format_exception
+from urllib.parse import unquote
 
 import uvicorn
 from pydantic import ValidationError
@@ -21,17 +23,27 @@ def main():
         if not host.split(".", 1)[0].endswith("-pooler"):
             print("DATABASE_URL must use the Neon pooled hostname (-pooler) on Render", file=sys.stderr)
             return 1
-    for name in ("tokenizer.json", "model_int8.onnx"):
-        if not (MODEL_DIR / name).is_file():
-            print(f"Embedding artifact missing: {name}. Rebuild Dockerfile.render.", file=sys.stderr)
-            return 1
     try:
+        for name in ("tokenizer.json", "model_int8.onnx"):
+            with (MODEL_DIR / name).open("rb"):
+                pass
         verify_encoder()
-    except InferenceError:
-        print(
-            "BGE artifacts could not initialize. Rebuild Dockerfile.render with the pinned model.",
-            file=sys.stderr,
-        )
+    except (InferenceError, OSError) as exc:
+        # Report the exception chain without locals or a settings dump.
+        detail = "".join(format_exception(exc))
+        secrets = [
+            config.database_url.get_secret_value() if config.database_url else "",
+            config.app_secret_key.get_secret_value() if config.app_secret_key else "",
+            config.openrouter_api_key.get_secret_value() if config.openrouter_api_key else "",
+            database_url(config.database_url).password if config.database_url else "",
+        ]
+        for secret in sorted(
+            {value for secret in secrets if secret for value in (secret, unquote(secret))},
+            key=len,
+            reverse=True,
+        ):
+            detail = detail.replace(secret, "[redacted]")
+        print(f"BGE startup failed for the CPU encoder in {MODEL_DIR}:\n{detail}", file=sys.stderr)
         return 1
     uvicorn.run(
         "app.main:app",

@@ -11,6 +11,7 @@ BGE_ID = f"bge-small-en-v1.5:int8-cls-512-v1@{ARTIFACT_REVISION}"
 BGE_DIMENSION = 384
 MODEL_DIR = Path(__file__).resolve().parents[1] / "embedding_model"
 BGE_TABLE = "embeddings_bge_v1"
+CPU_PROVIDER = "CPUExecutionProvider"
 lock = Lock()
 
 
@@ -28,8 +29,10 @@ def encoder():
     tokenizer.no_padding()
     tokenizer.enable_truncation(max_length=512, stride=32)
     session = ort.InferenceSession(
-        str(MODEL_DIR / "model_int8.onnx"), sess_options=options, providers=["CPUExecutionProvider"]
+        str(MODEL_DIR / "model_int8.onnx"), sess_options=options, providers=[CPU_PROVIDER]
     )
+    if session.get_providers() != [CPU_PROVIDER]:
+        raise RuntimeError("BGE ONNX session did not activate CPUExecutionProvider exclusively")
     return tokenizer, session
 
 

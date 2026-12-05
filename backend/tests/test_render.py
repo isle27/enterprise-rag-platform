@@ -1,4 +1,8 @@
+import hashlib
+import io
 import json
+import os
+import stat
 from contextlib import nullcontext
 
 import httpx
@@ -6,8 +10,9 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from app import api, main, openrouter, rag
+from app import api, fetch_embedding_artifact, main, openrouter, rag, render
 from app.core import Settings
+from app.inference import InferenceError
 from app.documents import DocumentError, extract
 
 
@@ -90,6 +95,62 @@ def test_dependency_health_with_database_down(monkeypatch):
     assert result["generation_provider"] == "OpenRouter"
     assert result["generation_status"] == "not_configured"
     assert "internal details" not in str(result)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_pinned_artifacts_are_published_readable(tmp_path, monkeypatch, cached):
+    payload = b"pinned test bytes"
+    artifact = tmp_path / "model_int8.onnx"
+    if cached:
+        artifact.write_bytes(payload)
+        artifact.chmod(0o600)
+    downloads = []
+    modes = []
+    chmod = type(artifact).chmod
+
+    def download(url, **_kwargs):
+        downloads.append(url)
+        return io.BytesIO(payload)
+
+    def record_mode(path, mode):
+        modes.append(mode)
+        chmod(path, mode)
+
+    monkeypatch.setattr(fetch_embedding_artifact, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(
+        fetch_embedding_artifact, "ARTIFACTS", {"onnx/model_int8.onnx": hashlib.sha256(payload).hexdigest()}
+    )
+    monkeypatch.setattr(fetch_embedding_artifact, "urlopen", download)
+    monkeypatch.setattr(type(artifact), "chmod", record_mode)
+    fetch_embedding_artifact.main()
+    assert artifact.read_bytes() == payload
+    assert len(downloads) == (0 if cached else 1)
+    assert modes == [0o644]
+    if os.name == "posix":
+        assert stat.S_IMODE(artifact.stat().st_mode) == 0o644
+
+
+def test_render_logs_underlying_encoder_error_without_secrets(tmp_path, monkeypatch, capsys):
+    config = render_settings(
+        database_url="postgresql://runtime:private-pass@example-pooler.neon.tech/citeframe"
+    )
+    monkeypatch.setattr(render, "settings", lambda: config)
+    monkeypatch.setattr(render, "MODEL_DIR", tmp_path)
+    for name in ("tokenizer.json", "model_int8.onnx"):
+        (tmp_path / name).touch()
+    key = config.openrouter_api_key.get_secret_value()
+
+    def fail():
+        try:
+            raise PermissionError(f"Cannot read tokenizer.json ({key}, private-pass)")
+        except PermissionError as exc:
+            raise InferenceError("BGE embedding generation failed") from exc
+
+    monkeypatch.setattr(render, "verify_encoder", fail)
+    assert render.main() == 1
+    message = capsys.readouterr().err
+    assert "PermissionError" in message and "Cannot read tokenizer.json" in message
+    assert key not in message and "private-pass" not in message
 
 
 def sse(*payloads):

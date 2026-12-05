@@ -24,6 +24,7 @@ def main():
     for name, checksum in ARTIFACTS.items():
         target = MODEL_DIR / name.split("/")[-1]
         if matches(target, checksum):
+            target.chmod(0o644)
             continue
         with NamedTemporaryFile(dir=MODEL_DIR, delete=False) as output:
             temporary = MODEL_DIR / output.name
@@ -32,6 +33,7 @@ def main():
                     copyfileobj(source, output)
                 if not matches(temporary, checksum):
                     raise RuntimeError(f"Pinned BGE artifact failed its SHA-256 check: {target.name}")
+                temporary.chmod(0o644)
                 temporary.replace(target)
             finally:
                 temporary.unlink(missing_ok=True)
