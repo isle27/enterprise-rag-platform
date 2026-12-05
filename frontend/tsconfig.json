@@ -4,5 +4,5 @@
     "module": "ESNext", "moduleResolution": "Bundler", "strict": true,
     "skipLibCheck": true, "jsx": "react-jsx", "noEmit": true
   },
-  "include": ["src", "vite.config.ts", "vercel.ts"]
+  "include": ["src", "vite.config.ts"]
 }

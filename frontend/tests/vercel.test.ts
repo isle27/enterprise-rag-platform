@@ -1,34 +1,43 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
+import { expect, test } from "vitest";
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  vi.resetModules();
+const config = JSON.parse(readFileSync(new URL("../vercel.json", import.meta.url), "utf8"));
+
+test("provides complete static configuration for Git import", () => {
+  expect(existsSync(new URL("../vercel.ts", import.meta.url))).toBe(false);
+  expect(config).toMatchObject({
+    framework: "vite",
+    installCommand: "npm ci",
+    buildCommand: "npm run build",
+    outputDirectory: "dist",
+  });
+  expect(config.rewrites).toHaveLength(2);
+  for (const rewrite of config.rewrites) {
+    expect(rewrite.destination).toEqual(expect.any(String));
+    expect(rewrite.destination.length).toBeGreaterThan(0);
+  }
 });
 
-test("routes API requests to the hosted API and excludes assets from SPA fallback", async () => {
-  vi.stubEnv("CITEFRAME_API_ORIGIN", "https://api.example.com/");
-  const { config } = await import("../vercel");
+test("proxies API paths to Render and marks their responses no-store", () => {
   expect(config.rewrites[0]).toEqual({
     source: "/api/:path*",
-    destination: "https://api.example.com/api/:path*",
+    destination: "https://enterprise-rag-platform-0ajl.onrender.com/api/:path*",
   });
+  expect(config.headers).toEqual([
+    { source: "/api/:path*", headers: [{ key: "Cache-Control", value: "no-store" }] },
+  ]);
+});
+
+test("serves SPA routes without swallowing API paths or built assets", () => {
   const fallback = config.rewrites[1];
-  const pattern = new RegExp("^/" + fallback.source.slice("/:path(".length, -1) + "$");
-  expect(pattern.test("/observability/trace-id")).toBe(true);
-  expect(pattern.test("/api/health")).toBe(false);
-  expect(pattern.test("/assets/index.js")).toBe(false);
-  expect(fallback.destination).toBe("/index.html");
-});
-
-test("reports an unset hosted API origin", async () => {
-  vi.stubEnv("CITEFRAME_API_ORIGIN", "");
-  await expect(import("../vercel")).rejects.toThrow("Set CITEFRAME_API_ORIGIN");
-});
-
-test("rejects local endpoints and origins with credentials or a path", async () => {
-  for (const origin of ["http://localhost:8000", "https://192.168.1.1", "https://api.example.com/api", "https://user:secret@api.example.com"]) {
-    vi.resetModules();
-    vi.stubEnv("CITEFRAME_API_ORIGIN", origin);
-    await expect(import("../vercel")).rejects.toThrow("public HTTPS DNS origin");
+  const source = fallback.source.match(/^\/:path\((.*)\)$/);
+  expect(source).not.toBeNull();
+  const pattern = new RegExp("^/" + source[1] + "$");
+  for (const path of ["/", "/settings", "/observability/trace-id", "/apiary"]) {
+    expect(pattern.test(path)).toBe(true);
   }
+  for (const path of ["/api", "/api/auth/login", "/api/conversations/id/chat", "/assets", "/assets/index.js"]) {
+    expect(pattern.test(path)).toBe(false);
+  }
+  expect(fallback.destination).toBe("/index.html");
 });
