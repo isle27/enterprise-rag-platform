@@ -1,0 +1,14 @@
+FROM python:3.12.12-slim
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 APP_ENV=production \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+COPY requirements-runtime.txt requirements-render.txt ./
+RUN pip install --no-cache-dir -r requirements-render.txt \
+    && useradd --create-home --uid 10001 citeframe
+COPY app ./app
+COPY alembic.ini ./
+COPY migrations ./migrations
+RUN python -m app.fetch_embedding_artifact
+USER citeframe
+EXPOSE 10000
+CMD ["python", "-m", "app.render"]

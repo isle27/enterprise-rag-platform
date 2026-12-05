@@ -1,0 +1,6 @@
+[
+  {"question":"What is the fallback queue capacity?", "expected":"The fallback queue holds 240 messages."},
+  {"question":"What happens when the fallback queue is full?", "expected":"Switchboard returns HTTP 429 with a Retry-After header of 15 seconds."},
+  {"question":"How long are completed delivery records retained?", "expected":"Completed delivery records remain in the audit log for 21 days."},
+  {"question":"Does intake continue while dispatch is paused?", "expected":"Yes, intake continues while dispatch is paused."}
+]
